@@ -21,8 +21,15 @@ class PageView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
+    // Called when the user taps a recognized word.
+    var onWordTap: ((OcrWord) -> Unit)? = null
+
+    // Called when the user taps the page but OCR has not been run yet.
+    var onEmptyTap: (() -> Unit)? = null
+
     private var pageBitmap: Bitmap? = null
     private var words: List<OcrWord> = emptyList()
+    private var selected: OcrWord? = null
 
     private val baseMatrix = Matrix()   // fits the page inside the view
     private val userMatrix = Matrix()   // zoom and pan from the user
@@ -36,6 +43,15 @@ class PageView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 3f
         color = Color.argb(220, 0, 120, 255)
+    }
+    private val selectedFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(90, 255, 200, 0)
+    }
+    private val selectedStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        color = Color.argb(255, 255, 140, 0)
     }
 
     private val scaleDetector = ScaleGestureDetector(
@@ -74,12 +90,18 @@ class PageView @JvmOverloads constructor(
                 applyMatrices()
                 return true
             }
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                handleTap(e.x, e.y)
+                return true
+            }
         }
     )
 
     fun setPage(bmp: Bitmap?) {
         pageBitmap = bmp
         words = emptyList()
+        selected = null
         userMatrix.reset()
         updateBaseMatrix()
         applyMatrices()
@@ -87,12 +109,62 @@ class PageView @JvmOverloads constructor(
 
     fun setWords(list: List<OcrWord>) {
         words = list
+        selected = null
+        invalidate()
+    }
+
+    fun clearSelection() {
+        selected = null
         invalidate()
     }
 
     private fun userScale(): Float {
         userMatrix.getValues(values)
         return values[Matrix.MSCALE_X]
+    }
+
+    private fun totalScale(): Float {
+        drawMatrix.getValues(values)
+        val s = values[Matrix.MSCALE_X]
+        return if (s > 0f) s else 1f
+    }
+
+    // Convert the tap from screen position to page-bitmap position and find the word.
+    private fun handleTap(x: Float, y: Float) {
+        if (pageBitmap == null) return
+        if (words.isEmpty()) {
+            onEmptyTap?.invoke()
+            return
+        }
+        val inverse = Matrix()
+        if (!drawMatrix.invert(inverse)) return
+        val pts = floatArrayOf(x, y)
+        inverse.mapPoints(pts)
+
+        val word = wordAt(pts[0], pts[1], 14f / totalScale()) ?: return
+        selected = word
+        invalidate()
+        onWordTap?.invoke(word)
+    }
+
+    private fun wordAt(px: Float, py: Float, pad: Float): OcrWord? {
+        var best: OcrWord? = null
+        var bestDist = Float.MAX_VALUE
+        for (w in words) {
+            val b = w.box
+            if (px >= b.left - pad && px <= b.right + pad &&
+                py >= b.top - pad && py <= b.bottom + pad
+            ) {
+                val cx = (b.left + b.right) / 2f
+                val cy = (b.top + b.bottom) / 2f
+                val d = (px - cx) * (px - cx) + (py - cy) * (py - cy)
+                if (d < bestDist) {
+                    best = w
+                    bestDist = d
+                }
+            }
+        }
+        return best
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -159,10 +231,15 @@ class PageView @JvmOverloads constructor(
         canvas.concat(drawMatrix)
         canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
 
-        drawMatrix.getValues(values)
-        val total = values[Matrix.MSCALE_X]
-        boxPaint.strokeWidth = 3f / (if (total > 0f) total else 1f)
+        val s = totalScale()
+        boxPaint.strokeWidth = 3f / s
+        selectedStroke.strokeWidth = 4f / s
         for (w in words) canvas.drawRect(w.box, boxPaint)
+
+        selected?.let {
+            canvas.drawRect(it.box, selectedFill)
+            canvas.drawRect(it.box, selectedStroke)
+        }
         canvas.restore()
     }
 }
