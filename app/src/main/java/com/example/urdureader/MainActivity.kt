@@ -1,5 +1,6 @@
 package com.example.urdureader
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -8,10 +9,16 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.text.InputType
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -24,12 +31,20 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
+    // Dictionary page. %s is replaced by the word.
+    // If this shows no results, try the alternative below instead.
+    private val dictUrl = "https://rekhta.org/urdudictionary?q=%s"
+    // private val dictUrl = "https://www.rekhtadictionary.com/search?keyword=%s"
+
     private lateinit var pageView: PageView
     private lateinit var pageInfo: TextView
     private lateinit var btnPrev: Button
     private lateinit var btnNext: Button
     private lateinit var btnOcr: Button
     private lateinit var btnDelete: Button
+    private lateinit var lookupPanel: View
+    private lateinit var wordEdit: EditText
+    private lateinit var webView: WebView
 
     private var fd: ParcelFileDescriptor? = null
     private var renderer: PdfRenderer? = null
@@ -56,6 +71,7 @@ class MainActivity : AppCompatActivity() {
         if (outUri != null) deletePageInto(outUri) else pendingDeleteIndex = -1
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -67,6 +83,13 @@ class MainActivity : AppCompatActivity() {
         btnNext = findViewById(R.id.btnNext)
         btnOcr = findViewById(R.id.btnOcr)
         btnDelete = findViewById(R.id.btnDelete)
+        lookupPanel = findViewById(R.id.lookupPanel)
+        wordEdit = findViewById(R.id.wordEdit)
+        webView = findViewById(R.id.webView)
+
+        webView.settings.javaScriptEnabled = true
+        webView.settings.domStorageEnabled = true
+        webView.webViewClient = WebViewClient() // keep links inside the panel
 
         findViewById<Button>(R.id.btnOpen).setOnClickListener {
             pickPdf.launch(arrayOf("application/pdf"))
@@ -76,7 +99,64 @@ class MainActivity : AppCompatActivity() {
         btnOcr.setOnClickListener { runOcr() }
         pageInfo.setOnClickListener { showJumpDialog() }
         btnDelete.setOnClickListener { confirmDelete() }
+
+        // Word tapping and lookup
+        pageView.onWordTap = { word -> openLookup(word.text) }
+        pageView.onEmptyTap = {
+            Toast.makeText(this, "Tap \"Find words\" first", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnSearch).setOnClickListener { searchWord() }
+        findViewById<Button>(R.id.btnCloseLookup).setOnClickListener { closeLookup() }
+        wordEdit.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                searchWord()
+                true
+            } else false
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (lookupPanel.visibility == View.VISIBLE) {
+                    closeLookup()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
     }
+
+    // ---------- Word lookup ----------
+
+    // Keep only letters, so punctuation and diacritics from OCR don't break the search.
+    private fun cleanWord(raw: String): String = raw.filter { it.isLetter() }
+
+    private fun openLookup(raw: String) {
+        val word = cleanWord(raw)
+        wordEdit.setText(word)
+        wordEdit.setSelection(word.length)
+        lookupPanel.visibility = View.VISIBLE
+        if (word.isNotEmpty()) searchWord()
+    }
+
+    private fun searchWord() {
+        val word = wordEdit.text.toString().trim()
+        if (word.isEmpty()) {
+            Toast.makeText(this, "Type a word to search", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(wordEdit.windowToken, 0)
+        webView.loadUrl(dictUrl.format(Uri.encode(word)))
+    }
+
+    private fun closeLookup() {
+        lookupPanel.visibility = View.GONE
+        webView.loadUrl("about:blank")
+        pageView.clearSelection()
+    }
+
+    // ---------- PDF ----------
 
     private fun openPdf(uri: Uri, startPage: Int) {
         try {
@@ -254,7 +334,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     ocrCache[index] = words
                     if (index == currentPage) pageView.setWords(words)
-                    Toast.makeText(this, "Found ${words.size} words", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Found ${words.size} words. Tap a word.", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -313,6 +393,7 @@ class MainActivity : AppCompatActivity() {
         renderExecutor.shutdown()
         ocrExecutor.shutdown()
         ioExecutor.shutdown()
+        webView.destroy()
         closeRenderer()
         super.onDestroy()
     }
