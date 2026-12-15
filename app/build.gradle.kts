@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.urdureader"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
     }
 
     buildTypes {
@@ -30,4 +30,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.7.0")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 }
