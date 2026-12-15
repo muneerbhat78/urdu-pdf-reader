@@ -42,6 +42,56 @@
         android:background="#EEEEEE" />
 
     <LinearLayout
+        android:id="@+id/lookupPanel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#FFFFFF"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="6dp">
+
+            <Button
+                android:id="@+id/btnCloseLookup"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="✕" />
+
+            <EditText
+                android:id="@+id/wordEdit"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:hint="Word"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:layoutDirection="rtl"
+                android:singleLine="true"
+                android:textDirection="rtl"
+                android:textSize="22sp" />
+
+            <Button
+                android:id="@+id/btnSearch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Search" />
+        </LinearLayout>
+
+        <WebView
+            android:id="@+id/webView"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
