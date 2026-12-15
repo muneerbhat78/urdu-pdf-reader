@@ -6,12 +6,19 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.googlecode.tesseract.android.TessBaseAPI
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -22,11 +29,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPrev: Button
     private lateinit var btnNext: Button
     private lateinit var btnOcr: Button
+    private lateinit var btnDelete: Button
 
     private var fd: ParcelFileDescriptor? = null
     private var renderer: PdfRenderer? = null
+    private var currentUri: Uri? = null
     private var currentPage = 0
     private var currentBitmap: Bitmap? = null
+    private var pendingDeleteIndex = -1
 
     // OCR results cached per page (only touched on the UI thread).
     private val ocrCache = HashMap<Int, List<OcrWord>>()
@@ -34,20 +44,29 @@ class MainActivity : AppCompatActivity() {
     // PdfRenderer allows only one open page at a time, so render on one thread.
     private val renderExecutor = Executors.newSingleThreadExecutor()
     private val ocrExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private val pickPdf = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? -> uri?.let { openPdf(it) } }
+    ) { uri: Uri? -> uri?.let { openPdf(it, 0) } }
+
+    private val createEditedPdf = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { outUri: Uri? ->
+        if (outUri != null) deletePageInto(outUri) else pendingDeleteIndex = -1
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        PDFBoxResourceLoader.init(applicationContext)
 
         pageView = findViewById(R.id.pageView)
         pageInfo = findViewById(R.id.pageInfo)
         btnPrev = findViewById(R.id.btnPrev)
         btnNext = findViewById(R.id.btnNext)
         btnOcr = findViewById(R.id.btnOcr)
+        btnDelete = findViewById(R.id.btnDelete)
 
         findViewById<Button>(R.id.btnOpen).setOnClickListener {
             pickPdf.launch(arrayOf("application/pdf"))
@@ -55,15 +74,19 @@ class MainActivity : AppCompatActivity() {
         btnPrev.setOnClickListener { showPage(currentPage - 1) }
         btnNext.setOnClickListener { showPage(currentPage + 1) }
         btnOcr.setOnClickListener { runOcr() }
+        pageInfo.setOnClickListener { showJumpDialog() }
+        btnDelete.setOnClickListener { confirmDelete() }
     }
 
-    private fun openPdf(uri: Uri) {
+    private fun openPdf(uri: Uri, startPage: Int) {
         try {
             closeRenderer()
             ocrCache.clear()
             fd = contentResolver.openFileDescriptor(uri, "r")
-            renderer = PdfRenderer(fd!!)
-            showPage(0)
+            val r = PdfRenderer(fd!!)
+            renderer = r
+            currentUri = uri
+            showPage(startPage.coerceIn(0, r.pageCount - 1))
         } catch (e: Exception) {
             Toast.makeText(this, "Could not open PDF: ${e.message}", Toast.LENGTH_LONG).show()
         }
@@ -75,7 +98,7 @@ class MainActivity : AppCompatActivity() {
         currentPage = index
         pageInfo.text = "${index + 1} / ${r.pageCount}"
 
-        // Render at 2x screen width so text stays sharp for OCR.
+        // Render at 2x screen width so text stays sharp for OCR and zoom.
         val targetWidth = resources.displayMetrics.widthPixels * 2
 
         renderExecutor.execute {
@@ -102,6 +125,103 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    // ---------- Jump to page ----------
+
+    private fun showJumpDialog() {
+        val r = renderer ?: return
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = "1 - ${r.pageCount}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Go to page")
+            .setView(input)
+            .setPositiveButton("Go") { _, _ ->
+                val n = input.text.toString().trim().toIntOrNull()
+                if (n == null || n < 1 || n > r.pageCount) {
+                    Toast.makeText(this, "Enter a page from 1 to ${r.pageCount}", Toast.LENGTH_SHORT).show()
+                } else {
+                    showPage(n - 1)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---------- Delete page (saves an edited copy) ----------
+
+    private fun confirmDelete() {
+        val r = renderer
+        val uri = currentUri
+        if (r == null || uri == null) {
+            Toast.makeText(this, "Open a PDF first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (r.pageCount <= 1) {
+            Toast.makeText(this, "Cannot delete the only page", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pageNo = currentPage + 1
+        AlertDialog.Builder(this)
+            .setTitle("Delete page $pageNo?")
+            .setMessage("Your original file will not be changed. The book without this page is saved as a new copy.")
+            .setPositiveButton("Delete & save copy") { _, _ ->
+                pendingDeleteIndex = currentPage
+                val base = displayName(uri).removeSuffix(".pdf").removeSuffix(".PDF")
+                createEditedPdf.launch("${base}_edited.pdf")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun deletePageInto(outUri: Uri) {
+        val src = currentUri
+        val idx = pendingDeleteIndex
+        pendingDeleteIndex = -1
+        if (src == null || idx < 0) return
+
+        Toast.makeText(this, "Saving copy...", Toast.LENGTH_SHORT).show()
+        btnDelete.isEnabled = false
+
+        ioExecutor.execute {
+            var error: String? = null
+            try {
+                // Copy the source into the app cache so PDFBox can use temp files, not RAM.
+                val tmp = File(cacheDir, "source.pdf")
+                contentResolver.openInputStream(src)!!.use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                val doc = PDDocument.load(tmp, MemoryUsageSetting.setupTempFileOnly())
+                try {
+                    doc.removePage(idx)
+                    contentResolver.openOutputStream(outUri, "w")!!.use { out -> doc.save(out) }
+                } finally {
+                    doc.close()
+                    tmp.delete()
+                }
+            } catch (e: Throwable) {
+                error = e.message ?: e.javaClass.simpleName
+            }
+            runOnUiThread {
+                btnDelete.isEnabled = true
+                if (error != null) {
+                    Toast.makeText(this, "Delete failed: $error", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Saved. Opening the edited copy.", Toast.LENGTH_LONG).show()
+                    openPdf(outUri, idx)
+                }
+            }
+        }
+    }
+
+    private fun displayName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) return c.getString(0) ?: "book.pdf" }
+        return "book.pdf"
+    }
+
+    // ---------- OCR ----------
 
     private fun runOcr() {
         val bmp = currentBitmap
@@ -160,7 +280,7 @@ class MainActivity : AppCompatActivity() {
             }
             tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
             tess.setImage(bmp)
-                        val fullText = tess.getUTF8Text() // runs the recognition
+            val fullText = tess.getUTF8Text() // runs the recognition
             if (fullText.isNullOrBlank()) return emptyList()
 
             val result = ArrayList<OcrWord>()
@@ -192,6 +312,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         renderExecutor.shutdown()
         ocrExecutor.shutdown()
+        ioExecutor.shutdown()
         closeRenderer()
         super.onDestroy()
     }
