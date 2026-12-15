@@ -14,14 +14,24 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="@string/open_pdf" />
+            android:text="@string/open_pdf"
+            android:textSize="12sp" />
 
         <Button
             android:id="@+id/btnOcr"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Find words" />
+            android:text="Find words"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnDelete"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Delete page"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <com.example.urdureader.PageView
@@ -50,7 +60,10 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="-" />
+            android:padding="12dp"
+            android:text="-"
+            android:textSize="16sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnNext"
