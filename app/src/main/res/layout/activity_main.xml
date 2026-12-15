@@ -4,19 +4,32 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
-    <Button
-        android:id="@+id/btnOpen"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="@string/open_pdf" />
+        android:orientation="horizontal">
 
-    <ImageView
+        <Button
+            android:id="@+id/btnOpen"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/open_pdf" />
+
+        <Button
+            android:id="@+id/btnOcr"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Find words" />
+    </LinearLayout>
+
+    <com.example.urdureader.PageView
         android:id="@+id/pageView"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="#EEEEEE"
-        android:scaleType="fitCenter" />
+        android:background="#EEEEEE" />
 
     <LinearLayout
         android:layout_width="match_parent"
