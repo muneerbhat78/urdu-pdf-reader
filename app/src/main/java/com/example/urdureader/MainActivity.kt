@@ -160,7 +160,7 @@ class MainActivity : AppCompatActivity() {
             }
             tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
             tess.setImage(bmp)
-            val fullText = tess.utf8Text // runs the recognition
+                        val fullText = tess.getUTF8Text() // runs the recognition
             if (fullText.isNullOrBlank()) return emptyList()
 
             val result = ArrayList<OcrWord>()
